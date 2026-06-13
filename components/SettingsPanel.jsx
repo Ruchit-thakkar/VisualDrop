@@ -4,7 +4,7 @@ import React from "react";
 import { useStore } from "../store/useStore.js";
 import { 
   Sliders, Image as ImageIcon, Gauge, 
-  Layers, PackageCheck, ShieldAlert, KeyRound 
+  Layers, PackageCheck, ShieldAlert, KeyRound, CopyCheck 
 } from "lucide-react";
 
 export default function SettingsPanel() {
@@ -15,17 +15,15 @@ export default function SettingsPanel() {
     compression,
     encryption,
     encryptionPassword,
+    repeatCount,
     setFrameSpeed,
     setQrSize,
     setChunkSize,
     setCompression,
     setEncryption,
-    setEncryptionPassword
+    setEncryptionPassword,
+    setRepeatCount
   } = useStore();
-
-  const handleChunkSizeChange = (size) => {
-    setChunkSize(size);
-  };
 
   return (
     <div className="glass rounded-2xl p-6 flex flex-col space-y-6">
@@ -48,14 +46,15 @@ export default function SettingsPanel() {
           type="range"
           min="200"
           max="500"
-          step="25"
+          step="50"
           value={qrSize}
           onChange={(e) => setQrSize(parseInt(e.target.value))}
           className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-blue-500"
         />
         <div className="flex justify-between text-[11px] text-slate-500">
           <span>200px (Mobile)</span>
-          <span>500px (Desktop)</span>
+          <span>400px (Default)</span>
+          <span>500px (Large screen)</span>
         </div>
       </div>
 
@@ -79,8 +78,36 @@ export default function SettingsPanel() {
         />
         <div className="flex justify-between text-[11px] text-slate-500">
           <span>100ms (Fast)</span>
+          <span>300ms (Default)</span>
           <span>1000ms (Slow)</span>
         </div>
+      </div>
+
+      {/* Repetition Strategy settings */}
+      <div className="space-y-3">
+        <label className="text-sm text-slate-300 font-medium flex items-center">
+          <CopyCheck className="w-4 h-4 mr-1.5 text-slate-400" />
+          Frame Repetitions
+        </label>
+        <div className="grid grid-cols-4 gap-2 bg-slate-950/50 p-1 rounded-xl border border-white/5">
+          {[1, 2, 3, 4].map((count) => (
+            <button
+              key={count}
+              type="button"
+              onClick={() => setRepeatCount(count)}
+              className={`py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 ${
+                repeatCount === count
+                  ? "bg-blue-500/10 text-blue-400 border border-blue-500/25"
+                  : "text-slate-400 hover:text-slate-200 border border-transparent"
+              }`}
+            >
+              {count}x
+            </button>
+          ))}
+        </div>
+        <p className="text-[10px] text-slate-500 leading-tight">
+          * Displaying each frame multiple times helps the receiver capture missed QR codes without waiting for the full loop.
+        </p>
       </div>
 
       {/* Chunk Size Options */}
@@ -89,8 +116,9 @@ export default function SettingsPanel() {
           <Layers className="w-4 h-4 mr-1.5 text-slate-400" />
           Chunk Density
         </label>
-        <div className="grid grid-cols-3 gap-2 bg-slate-950/50 p-1 rounded-xl border border-white/5">
+        <div className="grid grid-cols-2 gap-2 bg-slate-950/50 p-1 rounded-xl border border-white/5">
           {[
+            { id: "adaptive", label: "Adaptive", desc: "Auto Size" },
             { id: "small", label: "Small", desc: "150 bytes" },
             { id: "medium", label: "Medium", desc: "400 bytes" },
             { id: "large", label: "Large", desc: "800 bytes" }
@@ -98,8 +126,8 @@ export default function SettingsPanel() {
             <button
               key={option.id}
               type="button"
-              onClick={() => handleChunkSizeChange(option.id)}
-              className={`py-2 px-2 rounded-lg flex flex-col items-center transition-all duration-150 ${
+              onClick={() => setChunkSize(option.id)}
+              className={`py-1.5 px-2 rounded-lg flex flex-col items-center transition-all duration-150 ${
                 chunkSize === option.id
                   ? "bg-blue-500/10 text-blue-400 border border-blue-500/25"
                   : "text-slate-400 hover:text-slate-200 border border-transparent"
@@ -111,7 +139,7 @@ export default function SettingsPanel() {
           ))}
         </div>
         <p className="text-[10px] text-slate-500 leading-tight">
-          * Smaller chunks are much easier for webcams to scan, but result in more frames.
+          * Adaptive Automatically shrinks chunk density for small files to guarantee faster scans, and scales up for larger files to limit frame count.
         </p>
       </div>
 
@@ -124,7 +152,7 @@ export default function SettingsPanel() {
               <PackageCheck className="w-4 h-4 mr-1.5 text-slate-400" />
               Gzip Compression
             </span>
-            <span className="text-[11px] text-slate-500">Shrinks size before coding</span>
+            <span className="text-[11px] text-slate-500">Shrinks size before coding (Default)</span>
           </div>
           <button
             type="button"

@@ -1,8 +1,4 @@
 import { create } from 'zustand';
-import { generateFrames } from '../lib/chunker.js';
-import { reconstructFile, createBlob } from '../lib/reconstruct.js';
-import { compressData, decompressData } from '../lib/compressor.js';
-import { encryptData, decryptData } from '../lib/crypto.js';
 
 export const useStore = create((set, get) => ({
   // --- Sender State ---
@@ -13,11 +9,14 @@ export const useStore = create((set, get) => ({
   qrFrames: [], // array of JSON strings
   playState: 'idle', // 'idle' | 'playing' | 'paused'
   frameSpeed: 300, // ms
-  qrSize: 350, // px
-  chunkSize: 'medium', // 'small' | 'medium' | 'large'
+  qrSize: 400, // px (default updated to 400px)
+  chunkSize: 'adaptive', // 'adaptive' | 'small' | 'medium' | 'large' (default updated to adaptive)
   compression: true,
   encryption: false,
   encryptionPassword: '',
+  repeatCount: 2, // Default 2 repetitions
+  repeatTick: 0, // Tick counter for frame repetitions
+  statusMessage: '', // Status message for progress info
 
   // --- Receiver State ---
   receiveSessionId: '',
@@ -45,16 +44,29 @@ export const useStore = create((set, get) => ({
   setCompression: (comp) => set({ compression: comp }),
   setEncryption: (enc) => set({ encryption: enc }),
   setEncryptionPassword: (pass) => set({ encryptionPassword: pass }),
+  setRepeatCount: (count) => set({ repeatCount: count }),
+  setStatusMessage: (msg) => set({ statusMessage: msg }),
 
   // Playback controls
   startPlaying: () => set({ playState: 'playing' }),
   pausePlaying: () => set({ playState: 'paused' }),
   resumePlaying: () => set({ playState: 'playing' }),
-  restartPlaying: () => set({ currentFrame: 0, playState: 'playing' }),
-  setFrame: (index) => set({ currentFrame: index }),
+  restartPlaying: () => set({ currentFrame: 0, repeatTick: 0, playState: 'playing' }),
+  setFrame: (index) => set({ currentFrame: index, repeatTick: 0 }),
   nextFrame: () => set((state) => {
     if (state.qrFrames.length === 0) return {};
-    return { currentFrame: (state.currentFrame + 1) % state.qrFrames.length };
+    
+    const nextTick = state.repeatTick + 1;
+    if (nextTick < state.repeatCount) {
+      // Repeat the current frame
+      return { repeatTick: nextTick };
+    } else {
+      // Move to the next frame in the loop
+      return { 
+        repeatTick: 0, 
+        currentFrame: (state.currentFrame + 1) % state.qrFrames.length 
+      };
+    }
   }),
 
   // Reset sender
@@ -65,18 +77,28 @@ export const useStore = create((set, get) => ({
     fileInfo: null,
     qrFrames: [],
     playState: 'idle',
-    encryptionPassword: ''
+    encryptionPassword: '',
+    repeatTick: 0,
+    statusMessage: ''
   }),
 
-  // Prepare QR Sequence (Sender Pipeline)
+  // Prepare QR Sequence (Sender Pipeline using Worker)
   prepareTransfer: async (fileOrText) => {
-    set({ playState: 'idle', currentFrame: 0, qrFrames: [], totalFrames: 0 });
+    set({ 
+      playState: 'idle', 
+      currentFrame: 0, 
+      qrFrames: [], 
+      totalFrames: 0,
+      statusMessage: 'Preparing transfer...',
+      error: null 
+    });
 
     let binaryData;
     let fileName = '';
     let fileType = '';
     let fileSize = 0;
 
+    // Check if input is a File
     const isFile = fileOrText && typeof fileOrText === 'object' && typeof fileOrText.arrayBuffer === 'function';
 
     if (isFile) {
@@ -90,50 +112,77 @@ export const useStore = create((set, get) => ({
       fileName = 'shared-text.txt';
       fileType = 'text/plain';
       const encoder = new TextEncoder();
-      binaryData = encoder.encode(fileOrText);
+      binaryData = encoder.encode(fileOrText || '');
       fileSize = binaryData.length;
     }
 
     const { compression, encryption, encryptionPassword, chunkSize } = get();
 
-    // 1. Convert to binary & Compress (if checked)
-    let processedData = binaryData;
-    let isCompressed = false;
-    if (compression) {
-      processedData = await compressData(binaryData);
-      isCompressed = true;
-    }
-
-    // 2. Encrypt (if checked)
-    let isEncrypted = false;
-    if (encryption && encryptionPassword) {
-      processedData = await encryptData(processedData, encryptionPassword);
-      isEncrypted = true;
-    }
-
     // Determine numerical chunk size
     let chunkBytes = 400; // Medium (default)
-    if (chunkSize === 'small') chunkBytes = 150;
-    if (chunkSize === 'large') chunkBytes = 800;
+    if (chunkSize === 'small') {
+      chunkBytes = 150;
+    } else if (chunkSize === 'large') {
+      chunkBytes = 800;
+    } else if (chunkSize === 'adaptive') {
+      // Adaptive chunk size based on input size
+      if (binaryData.length < 10000) {
+        chunkBytes = 150; // Small (<10KB)
+      } else if (binaryData.length < 100000) {
+        chunkBytes = 400; // Medium (10KB - 100KB)
+      } else {
+        chunkBytes = 800; // Large (>=100KB)
+      }
+    }
 
-    // Generate Session ID
     const sessionId = Math.random().toString(36).substring(2, 11);
 
-    // 3. Chunking & frame generation (Metadata in frame 0, data in 1..N)
-    const frames = await generateFrames(processedData, fileName, fileType, fileSize, chunkBytes, sessionId);
+    // Run in Web Worker to prevent UI blocking
+    return new Promise((resolve, reject) => {
+      const worker = new Worker('/transferWorker.js');
 
-    // Inject isCompressed and isEncrypted into Frame 0 (Metadata frame)
-    const metadataObj = JSON.parse(frames[0]);
-    metadataObj.isCompressed = isCompressed;
-    metadataObj.isEncrypted = isEncrypted;
-    frames[0] = JSON.stringify(metadataObj);
+      worker.postMessage({
+        type: 'GENERATE_FRAMES',
+        payload: {
+          binaryData,
+          fileName,
+          fileType,
+          fileSize,
+          chunkSize: chunkBytes,
+          sessionId,
+          compression,
+          encryption,
+          encryptionPassword
+        }
+      });
 
-    set({
-      sessionId,
-      fileInfo: { name: fileName, size: fileSize, type: fileType, isCompressed, isEncrypted },
-      qrFrames: frames,
-      totalFrames: frames.length - 1, // data frames only
-      currentFrame: 0
+      worker.onmessage = (event) => {
+        const { type, payload } = event.data;
+        if (type === 'STATUS') {
+          set({ statusMessage: payload });
+        } else if (type === 'GENERATE_FRAMES_SUCCESS') {
+          set({
+            sessionId,
+            fileInfo: payload.fileInfo,
+            qrFrames: payload.frames,
+            totalFrames: payload.totalFrames,
+            currentFrame: 0,
+            statusMessage: 'Ready'
+          });
+          worker.terminate();
+          resolve();
+        } else if (type === 'ERROR') {
+          set({ statusMessage: '', error: payload });
+          worker.terminate();
+          reject(new Error(payload));
+        }
+      };
+
+      worker.onerror = (err) => {
+        set({ statusMessage: '', error: 'Worker thread error' });
+        worker.terminate();
+        reject(err);
+      };
     });
   },
 
@@ -153,26 +202,26 @@ export const useStore = create((set, get) => ({
     scanSpeed: 0,
     estimatedTimeRemaining: null,
     lastScannedTime: null,
-    transferStartTime: null
+    transferStartTime: null,
+    statusMessage: ''
   }),
 
-  // Add a scanned frame in Receiver
+  // Add scanned frame in Receiver
   addScannedFrame: async (frameString, passwordInput = '') => {
     let frameObj;
     try {
       frameObj = JSON.parse(frameString);
     } catch (e) {
-      // Skip corrupted frames
+      // Ignore corrupted frames
       return;
     }
 
     const { receiveSessionId, receiveFileInfo, receivedChunks, receivedFrames, receivedChecksums, transferStartTime } = get();
 
-    // Check if it is Metadata frame
+    // Check if metadata frame
     if (frameObj.fileName && frameObj.totalFrames !== undefined) {
       const frameSessionId = frameObj.sessionId || 'default-session';
 
-      // If session is different, or not set, initialize
       if (!receiveSessionId || receiveSessionId !== frameSessionId) {
         set({
           receiveSessionId: frameSessionId,
@@ -184,12 +233,12 @@ export const useStore = create((set, get) => ({
             isCompressed: !!frameObj.isCompressed,
             isEncrypted: !!frameObj.isEncrypted
           },
-          // Keep existing chunks if they belong to this session, otherwise reset
           receivedChunks: receiveSessionId === frameSessionId ? receivedChunks : {},
           receivedFrames: receiveSessionId === frameSessionId ? receivedFrames : new Set(),
           receivedChecksums: receiveSessionId === frameSessionId ? receivedChecksums : {},
           transferStartTime: Date.now(),
-          error: null
+          error: null,
+          statusMessage: 'Scanning frames...'
         });
 
         get().updateProgress();
@@ -197,17 +246,17 @@ export const useStore = create((set, get) => ({
       return;
     }
 
-    // It is a data frame
+    // Check if data frame
     if (frameObj.sessionId && frameObj.frameNumber && frameObj.data) {
       const { sessionId, frameNumber, totalFrames, checksum, data } = frameObj;
 
-      // Handle session mismatch
+      // Reject frames belonging to other sessions
       if (receiveSessionId && receiveSessionId !== sessionId) {
-        set({ error: 'Session mismatch. Frame from different transfer.' });
+        set({ error: 'Session mismatch. Frame from different transfer rejected.' });
         return;
       }
 
-      // Initialize session if we scan a data frame first (so we don't block waiting for Frame 0)
+      // Initialize session if a data frame is scanned before metadata
       if (!receiveSessionId) {
         set({
           receiveSessionId: sessionId,
@@ -223,23 +272,23 @@ export const useStore = create((set, get) => ({
           receivedFrames: new Set(),
           receivedChecksums: {},
           transferStartTime: Date.now(),
-          error: null
+          error: null,
+          statusMessage: 'Scanning frames...'
         });
       }
 
-      // Check for duplicate frame
+      // Ignore duplicate frames
       if (receivedFrames.has(frameNumber)) {
-        return; // Ignore duplicate
+        return;
       }
 
-      // Add to received chunks
       const newReceivedFrames = new Set(receivedFrames);
       newReceivedFrames.add(frameNumber);
 
       const newChunks = { ...receivedChunks, [frameNumber]: data };
       const newChecksums = { ...receivedChecksums, [frameNumber]: checksum };
 
-      // Update transfer speed and estimated remaining time
+      // Calculate transfer metrics
       const now = Date.now();
       const startTime = transferStartTime || now;
       const elapsedSec = (now - startTime) / 1000;
@@ -249,6 +298,12 @@ export const useStore = create((set, get) => ({
       const remainingFrames = totalToReceive - newReceivedFrames.size;
       const estTime = scanSpeed > 0 ? (remainingFrames / scanSpeed) : null;
 
+      // Update status message dynamically
+      let statusMsg = 'Scanning frames...';
+      if (newReceivedFrames.size < totalToReceive && remainingFrames <= 10) {
+        statusMsg = 'Waiting for missing frames...';
+      }
+
       set({
         receivedChunks: newChunks,
         receivedFrames: newReceivedFrames,
@@ -256,14 +311,14 @@ export const useStore = create((set, get) => ({
         transferStartTime: startTime,
         scanSpeed: parseFloat(scanSpeed.toFixed(1)),
         estimatedTimeRemaining: estTime !== null ? Math.round(estTime) : null,
+        statusMessage: statusMsg,
         error: null
       });
 
       get().updateProgress();
 
-      // Check if all frames received
+      // Trigger reconstruction if all chunks gathered
       if (newReceivedFrames.size === totalToReceive) {
-        // Trigger reconstruction!
         await get().reconstructAndFinalize(passwordInput);
       }
     }
@@ -279,72 +334,79 @@ export const useStore = create((set, get) => ({
     set({ progress: Math.min(Math.round(ratio * 100), 100) });
   },
 
-  // Reconstruction pipeline (Receiver)
+  // Reconstruction pipeline via background worker
   reconstructAndFinalize: async (passwordInput = '') => {
     const { receiveFileInfo, receivedChunks, receivedChecksums } = get();
     if (!receiveFileInfo) return;
 
-    set({ isReconstructing: true, error: null });
+    set({ isReconstructing: true, error: null, statusMessage: 'Reconstructing file...' });
 
-    try {
-      const totalFrames = receiveFileInfo.totalFrames;
-      const base64Array = [];
-      const checksumArray = [];
+    const totalFrames = receiveFileInfo.totalFrames;
+    const base64Chunks = [];
+    const expectedChecksums = [];
 
-      for (let i = 1; i <= totalFrames; i++) {
-        base64Array.push(receivedChunks[i]);
-        checksumArray.push(receivedChecksums[i]);
-      }
-
-      // 1. Reconstruct binary chunks and verify checksums
-      let binaryData = await reconstructFile(base64Array, checksumArray);
-
-      // 2. Decrypt if encrypted
-      if (receiveFileInfo.isEncrypted) {
-        if (!passwordInput) {
-          set({
-            isReconstructing: false,
-            error: 'Decryption key required. Enter password to decrypt.'
-          });
-          return;
-        }
-        try {
-          binaryData = await decryptData(binaryData, passwordInput);
-        } catch (decryptErr) {
-          set({
-            isReconstructing: false,
-            error: 'Failed to decrypt. Double check password!'
-          });
-          return;
-        }
-      }
-
-      // 3. Decompress if compressed
-      if (receiveFileInfo.isCompressed) {
-        binaryData = await decompressData(binaryData);
-      }
-
-      // 4. Create Blob & Object URL
-      const blob = createBlob(binaryData, receiveFileInfo.fileType);
-      const url = URL.createObjectURL(blob);
-
-      set({
-        reconstructedFileUrl: url,
-        reconstructedFileInfo: {
-          name: receiveFileInfo.fileName,
-          size: binaryData.length,
-          type: receiveFileInfo.fileType
-        },
-        isComplete: true,
-        isReconstructing: false,
-        error: null
-      });
-    } catch (err) {
-      console.error(err);
-      set({
-        isReconstructing: false,
-        error: err.message || 'Reconstruction failed'
-      });
+    for (let i = 1; i <= totalFrames; i++) {
+      base64Chunks.push(receivedChunks[i]);
+      expectedChecksums.push(receivedChecksums[i]);
     }
+
+    return new Promise((resolve) => {
+      const worker = new Worker('/transferWorker.js');
+
+      worker.postMessage({
+        type: 'RECONSTRUCT',
+        payload: {
+          base64Chunks,
+          expectedChecksums,
+          receiveFileInfo,
+          password: passwordInput
+        }
+      });
+
+      worker.onmessage = (event) => {
+        const { type, payload } = event.data;
+        if (type === 'STATUS') {
+          set({ statusMessage: payload });
+        } else if (type === 'RECONSTRUCT_SUCCESS') {
+          const { reconstructedBytes, fileType, fileName } = payload;
+
+          const blob = new Blob([reconstructedBytes], { type: fileType });
+          const url = URL.createObjectURL(blob);
+
+          set({
+            reconstructedFileUrl: url,
+            reconstructedFileInfo: {
+              name: fileName,
+              size: reconstructedBytes.length,
+              type: fileType
+            },
+            isComplete: true,
+            isReconstructing: false,
+            statusMessage: 'Transfer complete',
+            error: null
+          });
+          worker.terminate();
+          resolve();
+        } else if (type === 'ERROR') {
+          set({
+            isReconstructing: false,
+            statusMessage: '',
+            error: payload
+          });
+          worker.terminate();
+          resolve();
+        }
+      };
+
+      worker.onerror = (err) => {
+        set({
+          isReconstructing: false,
+          statusMessage: '',
+          error: 'Reconstruction thread error'
+        });
+        worker.terminate();
+        resolve();
+      };
+    });
   }
 }));

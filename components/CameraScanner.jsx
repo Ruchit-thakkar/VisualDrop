@@ -198,22 +198,58 @@ export default function CameraScanner({ passwordInput }) {
   };
 
   return (
-    <div className="glass rounded-2xl overflow-hidden flex flex-col items-center p-6 space-y-6">
-      {/* Scanner Control Header */}
-      <div className="w-full flex flex-col sm:flex-row justify-between items-center gap-4 border-b border-white/5 pb-4">
-        <div className="flex items-center space-x-2">
-          <Camera className="w-5 h-5 text-blue-400 animate-pulse" />
-          <h3 className="text-lg font-semibold text-slate-100">Live Camera Stream</h3>
-        </div>
-        
-        {/* Toggle & Device Selectors */}
-        <div className="flex items-center space-x-3 w-full sm:w-auto justify-end">
+    <div className="relative w-full h-full bg-slate-950 rounded-3xl overflow-hidden border border-white/10 flex flex-col flex-grow min-h-[450px]">
+      {/* Absolute Video Frame */}
+      {isActive && hasCameraPermission && (
+        <>
+          <video
+            ref={videoRef}
+            className="absolute inset-0 w-full h-full object-cover"
+            muted
+            playsInline
+          />
+          <canvas
+            ref={canvasRef}
+            className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+          />
+          {/* Target Scanner overlay graphic */}
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+            <div className="w-48 h-48 sm:w-64 sm:h-64 border border-blue-500/25 rounded-3xl relative">
+              {/* Neon Corners */}
+              <div className="absolute top-[-2px] left-[-2px] w-8 h-8 border-t-[4px] border-l-[4px] border-blue-400 rounded-tl-xl" />
+              <div className="absolute top-[-2px] right-[-2px] w-8 h-8 border-t-[4px] border-r-[4px] border-blue-400 rounded-tr-xl" />
+              <div className="absolute bottom-[-2px] left-[-2px] w-8 h-8 border-b-[4px] border-l-[4px] border-blue-400 rounded-bl-xl" />
+              <div className="absolute bottom-[-2px] right-[-2px] w-8 h-8 border-b-[4px] border-r-[4px] border-blue-400 rounded-br-xl" />
+              
+              {/* Pulsing Scanner laser */}
+              <div className="absolute top-0 left-0 right-0 h-[2.5px] bg-gradient-to-r from-transparent via-blue-400 to-transparent shadow-[0_0_10px_#3B82F6] animate-[scan_2.5s_infinite_ease-in-out]" />
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Floating Header Controls */}
+      <div className="absolute top-4 left-4 right-4 z-20 flex justify-between items-start pointer-events-none">
+        {/* Active Session Indicator (Top Left) */}
+        {receiveSessionId ? (
+          <div className="glass px-3 py-1.5 rounded-xl text-[10px] font-semibold text-blue-400 flex items-center space-x-1 border border-blue-500/20 shadow-lg pointer-events-auto">
+            <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-ping" />
+            <span>ID: {receiveSessionId}</span>
+          </div>
+        ) : (
+          <div className="glass px-3 py-1.5 rounded-xl text-[10px] font-semibold text-slate-400 border border-white/5 shadow-lg pointer-events-auto">
+            <span>Awaiting Sender...</span>
+          </div>
+        )}
+
+        {/* Action Toggles (Top Right) */}
+        <div className="flex items-center space-x-2 pointer-events-auto">
           {devices.length > 1 && (
-            <div className="relative flex-grow sm:flex-grow-0">
+            <div className="relative">
               <select
                 value={selectedDeviceId}
                 onChange={handleDeviceChange}
-                className="w-full bg-slate-950/60 border border-white/10 hover:border-white/20 rounded-xl px-3 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-blue-500 cursor-pointer appearance-none pr-8"
+                className="bg-slate-900/80 backdrop-blur-md border border-white/10 rounded-xl pl-3 pr-8 py-1.5 text-[10px] text-slate-300 focus:outline-none focus:border-blue-500 cursor-pointer appearance-none shadow-lg"
               >
                 {devices.map((device, idx) => (
                   <option key={device.deviceId} value={device.deviceId}>
@@ -221,104 +257,48 @@ export default function CameraScanner({ passwordInput }) {
                   </option>
                 ))}
               </select>
-              <RefreshCw className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-2.5 pointer-events-none" />
+              <RefreshCw className="w-3 h-3 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
             </div>
           )}
 
           <button
             type="button"
             onClick={toggleScannerActive}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center space-x-1.5 transition-colors ${
+            className={`px-3 py-1.5 rounded-xl border text-[10px] font-semibold flex items-center space-x-1 shadow-lg backdrop-blur-md transition-colors ${
               isActive 
-                ? "bg-red-500/10 hover:bg-red-500/20 text-red-400 border-red-500/20" 
-                : "bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border-emerald-500/20"
+                ? "bg-red-950/80 border-red-500/30 text-red-400" 
+                : "bg-emerald-950/80 border-emerald-500/30 text-emerald-400"
             }`}
           >
-            {isActive ? (
-              <>
-                <VideoOff className="w-3.5 h-3.5" />
-                <span>Stop Stream</span>
-              </>
-            ) : (
-              <>
-                <Camera className="w-3.5 h-3.5" />
-                <span>Start Stream</span>
-              </>
-            )}
+            {isActive ? <VideoOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
+            <span>{isActive ? "Off" : "On"}</span>
           </button>
         </div>
       </div>
 
-      {/* Main Scanner Window Viewport */}
-      <div className="relative w-full aspect-video md:aspect-[4/3] max-w-xl bg-slate-950 rounded-2xl overflow-hidden border border-white/10 flex items-center justify-center">
-        {isActive && hasCameraPermission && (
-          <>
-            {/* The Live Video Element */}
-            <video
-              ref={videoRef}
-              className="absolute inset-0 w-full h-full object-cover"
-              muted
-              playsInline
-            />
-            {/* Outline overlay canvas for QR lines */}
-            <canvas
-              ref={canvasRef}
-              className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-            />
-            {/* Target overlay graphic */}
-            <div className="absolute inset-0 border-[3px] border-blue-500/20 flex items-center justify-center pointer-events-none">
-              <div className="w-48 h-48 sm:w-64 sm:h-64 border-2 border-dashed border-blue-500/40 rounded-3xl relative animate-pulse">
-                {/* Neon Corners */}
-                <div className="absolute top-[-2px] left-[-2px] w-8 h-8 border-t-[4px] border-l-[4px] border-blue-400 rounded-tl-xl" />
-                <div className="absolute top-[-2px] right-[-2px] w-8 h-8 border-t-[4px] border-r-[4px] border-blue-400 rounded-tr-xl" />
-                <div className="absolute bottom-[-2px] left-[-2px] w-8 h-8 border-b-[4px] border-l-[4px] border-blue-400 rounded-bl-xl" />
-                <div className="absolute bottom-[-2px] right-[-2px] w-8 h-8 border-b-[4px] border-r-[4px] border-blue-400 rounded-br-xl" />
-                
-                {/* Scan line */}
-                <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-blue-400 to-transparent shadow-[0_0_8px_#3B82F6] animate-[scan_2s_infinite_ease-in-out]" />
-              </div>
-            </div>
-          </>
-        )}
-
-        {/* Not Active Overlay */}
-        {!isActive && (
-          <div className="flex flex-col items-center space-y-2 text-slate-500 text-center px-4">
-            <VideoOff className="w-10 h-10 animate-bounce" />
-            <h4 className="text-slate-400 font-semibold text-sm">Scanner Suspended</h4>
-            <p className="text-xs text-slate-600 max-w-xs">
-              Click "Start Stream" above to enable video scanner.
-            </p>
-          </div>
-        )}
-
-        {/* Permission Denied / Error Panel */}
-        {hasCameraPermission === false && (
-          <div className="flex flex-col items-center justify-center p-6 text-center space-y-4 absolute inset-0 bg-slate-950/95 z-20">
-            <AlertTriangle className="w-12 h-12 text-amber-500 animate-pulse" />
-            <h4 className="text-slate-300 font-semibold text-md">Camera Permission Needed</h4>
-            <p className="text-xs text-slate-500 max-w-sm">
-              VisualDrop decodes QR codes entirely inside your browser sandbox. To scan files, please grant camera access in your address bar settings.
-            </p>
-          </div>
-        )}
-      </div>
-
-      {/* Real-time status / error banners */}
-      {storeError && (
-        <div className="w-full max-w-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 p-3.5 rounded-xl flex items-center space-x-2.5 text-xs animate-shake">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-          <span>{storeError}</span>
+      {/* Screen Suspended Overlay */}
+      {!isActive && (
+        <div className="absolute inset-0 bg-slate-950/90 z-10 flex flex-col items-center justify-center space-y-2 text-slate-500 text-center px-4">
+          <VideoOff className="w-10 h-10 animate-bounce" />
+          <h4 className="text-slate-400 font-semibold text-sm">Scanner Suspended</h4>
+          <p className="text-xs text-slate-600 max-w-xs">
+            Toggle the camera switch on the top right to resume scanning.
+          </p>
         </div>
       )}
 
-      {receiveSessionId && !storeError && (
-        <div className="w-full max-w-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 p-3.5 rounded-xl flex items-center space-x-2.5 text-xs">
-          <ShieldCheck className="w-4 h-4 text-blue-400 flex-shrink-0" />
-          <span>Connected to Active Transfer Session: <span className="font-mono font-bold">{receiveSessionId}</span></span>
+      {/* Camera Permission Error Panel */}
+      {hasCameraPermission === false && (
+        <div className="absolute inset-0 bg-slate-950/95 z-20 flex flex-col items-center justify-center p-6 text-center space-y-4">
+          <AlertTriangle className="w-12 h-12 text-amber-500 animate-pulse" />
+          <h4 className="text-slate-300 font-semibold text-md">Camera Access Required</h4>
+          <p className="text-xs text-slate-500 max-w-sm">
+            VisualDrop decodes QR streams in your browser memory. Please grant camera permission in your address bar to continue.
+          </p>
         </div>
       )}
 
+      {/* Internal style for the laser scan animation */}
       <style jsx global>{`
         @keyframes scan {
           0%, 100% { top: 0%; }
